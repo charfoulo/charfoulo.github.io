@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Secret Number Draw</title>
+  <!-- Generic Open Graph tags prevent chat apps from leaking spoilers -->
+  <meta property="og:title" content="Secret Number Draw" />
+  <meta property="og:description" content="Tap your personal link to reveal your secret number." />
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --success: #22c55e;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.25rem;
+    }
+    .container {
+      width: 100%;
+      max-width: 480px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 1.75rem;
+      box-shadow: 0 20px 25px -5px rgba(0,0,0,0.4);
+    }
+    h1 { margin: 0 0 0.5rem; font-size: 1.4rem; }
+    p { margin: 0 0 1.25rem; color: var(--muted); font-size: 0.95rem; line-height: 1.5; }
+    .controls { display: flex; gap: 0.75rem; margin-bottom: 1.25rem; }
+    input, textarea {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 0.7rem 0.9rem;
+      border-radius: 10px;
+      font-size: 0.95rem;
+    }
+    textarea { resize: vertical; min-height: 130px; margin-bottom: 1rem; }
+    button {
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+      padding: 0.75rem 1.1rem;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    button:hover { background: var(--accent-hover); }
+    .btn-full { width: 100%; }
+    .player-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 0.75rem 1rem;
+      border-radius: 10px;
+      margin-top: 0.65rem;
+    }
+    .player-name { font-weight: 600; font-size: 0.95rem; }
+    .copy-btn { padding: 0.45rem 0.85rem; font-size: 0.85rem; }
+    .copy-btn.copied { background: var(--success); color: #052e16; }
+
+    /* Reveal Screen */
+    .reveal-box {
+      text-align: center;
+      padding: 1.5rem 1rem;
+      background: var(--bg);
+      border: 1px dashed var(--border);
+      border-radius: 14px;
+      margin: 1.25rem 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .secret-number {
+      font-size: 4.5rem;
+      font-weight: 800;
+      color: var(--accent);
+      line-height: 1;
+      margin: 0.5rem 0;
+      filter: blur(18px);
+      transition: filter 0.15s ease;
+    }
+    .secret-number.visible { filter: blur(0); }
+    .hold-btn {
+      background: var(--accent);
+      width: 100%;
+      padding: 1rem;
+      font-size: 1.05rem;
+      touch-action: manipulation;
+    }
+    .hidden { display: none; }
+    .note { font-size: 0.8rem; color: var(--muted); text-align: center; margin-top: 1rem; }
+  </style>
+</head>
+<body>
+
+  <!-- ORGANIZER VIEW -->
+  <div id="setup-view" class="container">
+    <h1>Secret Number Generator</h1>
+    <p>Enter one player name per line (default: 10 players). Numbers 1–N are shuffled blindly—you won't see who gets what.</p>
+
+    <textarea id="names-input" placeholder="Alice&#10;Bob&#10;Charlie...">Player 1
+Player 2
+Player 3
+Player 4
+Player 5
+Player 6
+Player 7
+Player 8
+Player 9
+Player 10</textarea>
+
+    <button id="generate-btn" class="btn-full">Generate Secret Links</button>
+    <div id="links-list"></div>
+    <p id="host-warning" class="note hidden">Tip: Host this file online (e.g., Netlify Drop or GitHub Pages) before sharing links—local file:// links only work on your device.</p>
+  </div>
+
+  <!-- PARTICIPANT REVEAL VIEW -->
+  <div id="reveal-view" class="container hidden">
+    <h1 id="welcome-title">Your Secret Number</h1>
+    <p>Make sure nobody is looking at your screen, then press and hold below to peek.</p>
+
+    <div class="reveal-box">
+      <div id="secret-display" class="secret-number">?</div>
+    </div>
+
+    <button id="hold-btn" class="hold-btn">Press &amp; Hold to Reveal</button>
+    <p class="note">Release the button to hide your number again.</p>
+  </div>
+
+  <script>
+    // Obfuscate payload in URL hash so numbers aren't readable at a glance
+    function encodePayload(obj) {
+      const salt = Math.random().toString(36).substring(2, 8);
+      const raw = JSON.stringify({ ...obj, s: salt });
+      const bytes = new TextEncoder().encode(raw);
+      let bin = "";
+      bytes.forEach(b => bin += String.fromCharCode(b));
+      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+
+    function decodePayload(hashStr) {
+      try {
+        let b64 = hashStr.replace(/-/g, "+").replace(/_/g, "/");
+        while (b64.length % 4) b64 += "=";
+        const bin = atob(b64);
+        const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+        const raw = new TextDecoder().decode(bytes);
+        return JSON.parse(raw);
+      } catch (e) {
+        return null;
+      }
+    }
+
+    // Cryptographically strong Fisher-Yates shuffle
+    function shuffle(array) {
+      const arr = [...array];
+      const rand = new Uint32Array(arr.length);
+      crypto.getRandomValues(rand);
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = rand[i] % (i + 1);
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    }
+
+    const hash = window.location.hash;
+
+    if (hash.startsWith("#p=")) {
+      // PARTICIPANT MODE
+      const data = decodePayload(hash.slice(3));
+      const setupView = document.getElementById("setup-view");
+      const revealView = document.getElementById("reveal-view");
+
+      setupView.classList.add("hidden");
+      revealView.classList.remove("hidden");
+
+      if (data && typeof data.num === "number") {
+        if (data.name) {
+          document.getElementById("welcome-title").textContent = `Hi ${data.name}!`;
+        }
+        const display = document.getElementById("secret-display");
+        const holdBtn = document.getElementById("hold-btn");
+        display.textContent = data.num;
+
+        const show = (e) => { e.preventDefault(); display.classList.add("visible"); };
+        const hide = () => { display.classList.remove("visible"); };
+
+        holdBtn.addEventListener("mousedown", show);
+        holdBtn.addEventListener("touchstart", show, { passive: false });
+        window.addEventListener("mouseup", hide);
+        window.addEventListener("touchend", hide);
+        window.addEventListener("touchcancel", hide);
+      } else {
+        document.getElementById("welcome-title").textContent = "Invalid Link";
+        document.querySelector("#reveal-view p").textContent = "This link appears broken or incomplete. Ask the organizer for a fresh link.";
+        document.getElementById("hold-btn").classList.add("hidden");
+      }
+    } else {
+      // ORGANIZER MODE
+      const generateBtn = document.getElementById("generate-btn");
+      const namesInput = document.getElementById("names-input");
+      const linksList = document.getElementById("links-list");
+      const hostWarning = document.getElementById("host-warning");
+
+      if (window.location.protocol === "file:") {
+        hostWarning.classList.remove("hidden");
+      }
+
+      generateBtn.addEventListener("click", () => {
+        const names = namesInput.value
+          .split("\n")
+          .map(n => n.trim())
+          .filter(Boolean);
+
+        if (names.length < 2) {
+          alert("Please enter at least 2 players.");
+          return;
+        }
+
+        const numbers = shuffle(Array.from({ length: names.length }, (_, i) => i + 1));
+        const baseUrl = window.location.href.split("#")[0];
+        linksList.innerHTML = "";
+
+        names.forEach((name, idx) => {
+          const token = encodePayload({ name, num: numbers[idx] });
+          const shareUrl = `${baseUrl}#p=${token}`;
+
+          const row = document.createElement("div");
+          row.className = "player-row";
+
+          const label = document.createElement("span");
+          label.className = "player-name";
+          label.textContent = name;
+
+          const btn = document.createElement("button");
+          btn.className = "copy-btn";
+          btn.textContent = "Copy Link";
+          btn.addEventListener("click", async () => {
+            await navigator.clipboard.writeText(shareUrl);
+            btn.textContent = "Copied!";
+            btn.classList.add("copied");
+            setTimeout(() => {
+              btn.textContent = "Copy Link";
+              btn.classList.remove("copied");
+            }, 2000);
+          });
+
+          row.appendChild(label);
+          row.appendChild(btn);
+          linksList.appendChild(row);
+        });
+      });
+    }
+  </script>
+</body>
+</html>
